@@ -1,0 +1,89 @@
+// ============================================================================
+// UNA-L (.ul) Math Kernel #6: Hodge Symmetry & Calabi-Yau 3-Fold Betti Verifier
+// Authorship Provenance: EXTERNALLY_ASSISTED_RESEARCH_PROTOTYPE_NOT_NATIVE_UNA
+// Epistemic Boundary:
+//   - Verifies exact Hodge symmetry (h^{p,q} == h^{q,p}) and middle-cohomology
+//     Betti number b_3 = 2 + 2*h^{2,1} for smooth projective Calabi-Yau 3-folds.
+//   - Does NOT claim a universal proof of the Hodge Conjecture for p >= 2.
+// ============================================================================
+
+@c_import("stdio.h");
+
+comptime MAX_VARIETIES: usize = 256;
+comptime GATE_ARMED: u32 = 1;
+
+enum HodgeErr {
+    GateDisarmed,
+    LengthMismatch,
+    EmptyBatch,
+    BatchTooLarge,
+    HodgeSymmetryViolated,
+    InvalidHodgeNumber,
+}
+
+struct HodgeBatchState {
+    varieties_verified: u32;
+    max_b3_betti: u32;
+    receipt_ticks: u32;
+}
+
+@export_c
+fn check_cy3_hodge_symmetry(h21_left: u32, h12_right: u32) -> u32 ! HodgeErr {
+    if (h21_left != h12_right) {
+        return Err(HodgeErr::HodgeSymmetryViolated);
+    }
+    let two_h21: u32 = 2 * h21_left;
+    let b3_val: u32 = 2 + two_h21;
+    if (b3_val < 2) {
+        return Err(HodgeErr::InvalidHodgeNumber);
+    }
+    return Ok(b3_val);
+}
+
+@export_c
+fn verify_hodge_cy3_batch(
+    gate_reg: mmio<0x60006000, u32>,
+    state: cap<HodgeArena, HodgeBatchState>,
+    h21_slice: slice[u32],
+    h12_slice: slice[u32]
+) -> u32 ! HodgeErr {
+    let gate_val: u32 = gate_reg.read();
+    if (gate_val != GATE_ARMED) {
+        return Err(HodgeErr::GateDisarmed);
+    }
+
+    let n_l: usize = h21_slice.len();
+    let n_r: usize = h12_slice.len();
+    if (n_l == 0) {
+        return Err(HodgeErr::EmptyBatch);
+    }
+    if (n_l != n_r) {
+        return Err(HodgeErr::LengthMismatch);
+    }
+    if (n_l > MAX_VARIETIES) {
+        return Err(HodgeErr::BatchTooLarge);
+    }
+
+    region HodgeArena {
+        let mut idx: usize = 0;
+        let mut max_b3: u32 = 0;
+        let mut verified_count: u32 = 0;
+
+        while (idx < n_l) {
+            let hl: u32 = h21_slice.get(idx);
+            let hr: u32 = h12_slice.get(idx);
+            let b3: u32 = try check_cy3_hodge_symmetry(hl, hr);
+            if (b3 > max_b3) {
+                max_b3 = b3;
+            }
+            verified_count = verified_count + 1;
+            idx = idx + 1;
+        }
+
+        state.varieties_verified = verified_count;
+        state.max_b3_betti = max_b3;
+        let next_tick: u32 = state.receipt_ticks +% 1;
+        state.receipt_ticks = next_tick;
+        return Ok(verified_count);
+    }
+}
